@@ -11,7 +11,7 @@ export const recordingKeyFor = (interviewId: string) => `interviews/${interviewI
 export async function createInterviewRoom(roomName: string) {
   return lk.room.createRoom({
     name: roomName,
-    maxParticipants: 3, // student + agent + avatar
+    maxParticipants: 0, // 0 = unlimited participants
     emptyTimeout: 60, // seconds an empty room lives before closing
     departureTimeout: 20, // seconds after the last participant leaves
   });

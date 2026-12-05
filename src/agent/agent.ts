@@ -14,8 +14,17 @@
  * - Turn saving is batched and fire-and-forget; it never blocks the voice loop.
  */
 import 'dotenv/config';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type JobContext, type JobProcess, ServerOptions, cli, defineAgent, inference, metrics, voice } from '@livekit/agents';
+
+if (process.platform === 'win32') {
+  const psDir = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+  const currentPath = process.env.PATH || process.env.Path || '';
+  if (!currentPath.toLowerCase().includes(psDir.toLowerCase())) {
+    process.env.PATH = `${currentPath}${path.delimiter}${psDir}`;
+  }
+}
+import { type JobContext, type JobProcess, ServerOptions, cli, defineAgent, inference, log, metrics, voice } from '@livekit/agents';
 import * as silero from '@livekit/agents-plugin-silero';
 import * as anam from '@livekit/agents-plugin-anam';
 import { RoomEvent, TrackKind, type RemoteParticipant } from '@livekit/rtc-node';
@@ -200,10 +209,11 @@ export default defineAgent({
     });
 
     // Latency metrics: watch eou delay, LLM TTFT and TTS TTFB in the logs / LiveKit dashboard.
+    const logger = log();
     session.on(voice.AgentSessionEventTypes.MetricsCollected, (ev: any) => metrics.logMetrics(ev.metrics));
-    session.on(voice.AgentSessionEventTypes.Error, (ev: any) => console.error('agent session error', ev));
-    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev: any) => console.log('agent state', ev.oldState, '->', ev.newState));
-    session.on(voice.AgentSessionEventTypes.SpeechCreated, (ev: any) => console.log('speech created', ev.source));
+    session.on(voice.AgentSessionEventTypes.Error, (ev: any) => logger.error({ err: ev }, 'agent session error'));
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev: any) => logger.info({ oldState: ev.oldState, newState: ev.newState }, 'agent state'));
+    session.on(voice.AgentSessionEventTypes.SpeechCreated, (ev: any) => logger.info({ source: ev.source }, 'speech created'));
 
     // Face: Anam joins as a second participant and lip-syncs the TTS audio when configured.
     // Otherwise, LiveKit RoomIO publishes the TTS voice directly into the room.
@@ -244,10 +254,10 @@ export default defineAgent({
           session.output.audio.sampleRate = AVATAR_SAMPLE_RATE;
         }
       } catch (err) {
-        console.warn('Anam avatar unavailable, falling back to LiveKit voice:', err);
+        logger.warn({ err, avatarId, personaId }, 'Anam avatar unavailable, falling back to LiveKit voice');
       }
     }
-    console.log('voice config', { ttsModel, ttsVoice: ttsVoice ?? '(gateway default)', ttsSpeed, ttsLanguage, sampleRate: AVATAR_SAMPLE_RATE, avatarActive, waitPlaybackStart });
+    logger.info({ ttsModel, ttsVoice: ttsVoice ?? '(gateway default)', ttsSpeed, ttsLanguage, sampleRate: AVATAR_SAMPLE_RATE, avatarActive, waitPlaybackStart }, 'voice config');
 
     await session.start({
       agent: new Interviewer(m),
@@ -296,15 +306,15 @@ export default defineAgent({
     // then hand the turn to the user to confirm they are ready.
     const [studentJoined] = await Promise.all([
       waitForStudent(ctx.room, avatarIdentity),
-      avatarSession?.waitForJoin({ timeout: 20_000 }).catch((err) => console.warn('avatar waitForJoin failed:', err)),
+      avatarSession?.waitForJoin({ timeout: 20_000 }).catch((err) => logger.warn({ err }, 'avatar waitForJoin failed')),
     ]);
-    console.log('readyForGreeting', { studentJoined, avatarActive, participants: [...ctx.room.remoteParticipants.values()].map((p) => p.identity) });
+    logger.info({ studentJoined, avatarActive, participants: [...ctx.room.remoteParticipants.values()].map((p) => p.identity) }, 'readyForGreeting');
     if (!ending) {
       try {
         const greetingHandle = session.say(greetingText(m), { allowInterruptions: false, addToChatCtx: true });
         await Promise.race([greetingHandle.waitForPlayout?.(), new Promise((r) => setTimeout(r, 15_000))]);
       } catch (err) {
-        console.error('greeting playback failed', err);
+        logger.error({ err }, 'greeting playback failed');
       }
     }
   },
